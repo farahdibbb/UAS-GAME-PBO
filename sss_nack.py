@@ -290,3 +290,209 @@ class Mode:
 
 MODES = [Mode("Santai", True, 7), Mode("Klasik", False, 8), Mode("Ngebut", False, 11)]
 MODE_RECTS = [pygame.Rect(60 + i * 206, 338, 188, 66) for i in range(3)]
+
+# ===== 8. KONTROLER GAME =====
+class Game:
+    DIRS = {pygame.K_UP: UP, pygame.K_w: UP, pygame.K_DOWN: DOWN, pygame.K_s: DOWN,
+            pygame.K_LEFT: LEFT, pygame.K_a: LEFT, pygame.K_RIGHT: RIGHT, pygame.K_d: RIGHT}
+
+    # 8.1 Persiapan
+    def __init__(self):
+        self.screen = pygame.display.set_mode((WIDTH, HEIGHT))
+        pygame.display.set_caption("sss-nack")
+        self.sound, self.board = SoundManager(), LeaderboardManager()
+        self.state, self.mode_idx, self.theme_idx = "MENU", 1, 0
+        self.sound.start_music()
+        self.reset()
+
+    def reset(self):
+        self.mode = MODES[self.mode_idx]
+        self.snake = Snake(self.mode.speed)
+        self.foods, self.effects = [], []
+        self.score, self.acc, self.timer, self.ready = 0, 0.0, 5.0, 1.5
+        self.stats = {c.NAME: 0 for c in FOODS}
+        self.reason = ""
+        self.spawn(NormalFood)
+
+    def start(self):
+        self.reset()
+        self.state = "PLAYING"
+
+    # 8.2 Makanan
+    def spawn(self, cls):
+        taken = set(self.snake.get_body()) | {f.get_pos() for f in self.foods}
+        hx, hy = self.snake.get_head()
+        free = [(x, y) for x in range(COLS) for y in range(ROWS)
+                if (x, y) not in taken and abs(x - hx) + abs(y - hy) >= 5]
+        if free:
+            self.foods.append(cls(random.choice(free)))
+
+    def game_over(self, reason):
+        self.sound.play("die")
+        self.board.add_score(self.mode.name, self.score)
+        self.reason, self.state = reason, "OVER"
+
+    def eat(self, food):
+        self.foods.remove(food)
+        delta = food.apply_effect(self.snake)
+        self.score = max(0, self.score + delta)
+        self.stats[food.NAME] += 1
+        x, y = center_of(food.get_pos())
+        self.effects += [Particle(x, y, food.COLOR) for _ in range(8)]
+        self.effects.append(FloatText(x, y, f"{delta:+d}", THEMES[self.theme_idx]["ink"]))
+        self.sound.play(food.SOUND)
+        self.snake.set_base_speed(self.mode.speed + (self.score // 100) * 0.6)
+        if delta < 0 and self.score <= 0:               # skor habis karena racun = kalah (semua mode)
+            self.game_over("Skor habis!")
+
+    # 8.3 Input
+    def key(self, k):
+        if k == pygame.K_n:
+            self.sound.enabled = not self.sound.enabled
+        elif k == pygame.K_b:
+            self.sound.toggle_music()
+        elif k == pygame.K_t:
+            self.theme_idx = (self.theme_idx + 1) % len(THEMES)
+        elif self.state == "MENU":
+            if k in (pygame.K_LEFT, pygame.K_a, pygame.K_RIGHT, pygame.K_d):
+                self.mode_idx = (self.mode_idx + self.DIRS[k][0]) % 3
+            elif k in (pygame.K_RETURN, pygame.K_SPACE):
+                self.start()
+        elif self.state == "PLAYING":
+            if k in self.DIRS:
+                self.snake.turn(self.DIRS[k])
+            elif k in (pygame.K_p, pygame.K_ESCAPE):
+                self.state = "PAUSED"
+        elif k == pygame.K_m:
+            self.state = "MENU"
+        elif self.state == "PAUSED" and k in (pygame.K_p, pygame.K_ESCAPE):
+            self.state, self.ready = "PLAYING", 1.5
+        elif self.state == "OVER" and k == pygame.K_r:
+            self.start()
+
+    def click(self, pos):
+        if self.state != "MENU":
+            return
+        for i, rect in enumerate(MODE_RECTS):
+            if rect.collidepoint(pos):
+                self.mode_idx = i
+        if pygame.Rect(220, 464, 280, 52).collidepoint(pos):
+            self.start()
+
+    # 8.4 Logika tiap frame
+    def update(self, dt):
+        if self.state != "PAUSED":
+            self.effects = [e for e in self.effects if e.update()]
+        if self.state != "PLAYING":
+            return
+        if self.ready > 0:
+            self.ready -= dt
+            return
+        self.snake.tick(dt)
+        self.foods = [f for f in self.foods if f.update(dt)]
+        self.timer -= dt
+        if self.timer <= 0:
+            self.timer = random.uniform(4, 8)
+            if len(self.foods) < 3:
+                self.spawn(random.choice(FOODS[1:]))
+        self.acc += min(dt, 0.1)
+        while self.state == "PLAYING" and self.acc >= 1 / self.snake.get_speed():
+            self.acc -= 1 / self.snake.get_speed()
+            if not self.snake.move(self.mode.wrap):
+                self.game_over("Menabrak!")
+                break
+            for food in list(self.foods):
+                if food.get_pos() == self.snake.get_head():
+                    self.eat(food)
+                    if self.state != "PLAYING":
+                        break
+            if self.state != "PLAYING":
+                break
+            if not any(isinstance(f, NormalFood) for f in self.foods):
+                self.spawn(NormalFood)
+
+    # 8.5 Menu
+    def draw_menu(self):
+        s, th = self.screen, THEMES[self.theme_idx]
+        card = lambda rect, fill, border, radius: draw_card(s, rect, fill, border, th["shadow"], radius)
+        draw_text(s, "sss-nack", TITLE_FONT, th["ink"], (CX, 62))
+        draw_text(s, "edisi cozy minimalist", SMALL, th["sub_ink"], (CX, 96))
+        card((120, 124, 480, 174), th["card"], th["border"], 20)
+        for i, cls in enumerate(FOODS):
+            cls((0, 0)).draw_at(s, (175, 158 + i * 52))
+            draw_text(s, cls.DESC, MID, th["ink"], (CX + 28, 158 + i * 52))
+        for i, (mode, rect, accent) in enumerate(zip(MODES, MODE_RECTS, (SAGE, APRICOT, CORAL))):
+            sel = i == self.mode_idx
+            card(rect, accent if sel else th["card"], accent if sel else th["border"], 16)
+            draw_text(s, mode.name, MID, WHITE if sel else th["ink"], (rect.centerx, rect.y + 23))
+            draw_text(s, "tembus dinding" if mode.wrap else "dinding batas", SMALL,
+                      WHITE if sel else th["sub_ink"], (rect.centerx, rect.y + 46))
+        name = MODES[self.mode_idx].name
+        top = ", ".join(map(str, self.board.get_scores(name))) or "belum ada rekor"
+        draw_text(s, f"Top 5 ({name}): {top}", SMALL, th["sub_ink"], (CX, 434))
+        card((220, 464, 280, 50), SAGE, SAGE_DARK, 25)
+        draw_text(s, "Mulai Bermain  [Enter]", MID, WHITE, (CX, 489))
+        bgm, sfx = ("on" if v else "off" for v in (self.sound.music_on, self.sound.enabled))
+        draw_text(s, f"[T] Tema: {th['name']}   •   [B] Musik: {bgm}   •   [N] Suara: {sfx}",
+                  SMALL, th["ink"], (CX, 546))
+        draw_text(s, "Panah / WASD: gerak   •   P: jeda", SMALL, th["sub_ink"], (CX, 574))
+
+    # 8.6 Layar permainan
+    def draw(self):
+        s, th = self.screen, THEMES[self.theme_idx]
+        for y in range(0, HEIGHT, 4):                   # latar gradasi
+            color = [a + (b - a) * y // HEIGHT for a, b in zip(th["bg_top"], th["bg_bot"])]
+            pygame.draw.rect(s, color, (0, y, WIDTH, 4))
+        if self.state == "MENU":
+            return self.draw_menu()
+        for x in range(COLS):
+            for y in range(ROWS):
+                pygame.draw.rect(s, th["grid_b" if (x + y) % 2 else "grid_a"],
+                                 (x * CELL, TOP + y * CELL, CELL, CELL))
+        pygame.draw.rect(s, SKY if self.mode.wrap else CORAL, (0, TOP, COLS * CELL, ROWS * CELL), 3)
+        for f in self.foods:
+            f.draw_at(s, center_of(f.get_pos()))
+        self.snake.draw(s)
+        for e in self.effects:
+            e.draw(s)
+        best = max([self.score] + self.board.get_scores(self.mode.name)[:1])
+        labels = (f"Skor: {self.score}", f"Best: {best}", f"Panjang: {self.snake.get_length()}", self.mode.name)
+        for i, (label, accent) in enumerate(zip(labels, (APRICOT, HONEY, SAGE, SKY))):
+            draw_card(s, (14 + i * 176, 16, 164, 46), th["card"], accent, th["shadow"], 14)
+            draw_text(s, label, MID, th["ink"], (96 + i * 176, 39))
+        if self.state == "PLAYING" and self.ready > 0:
+            draw_card(s, (CX - 42, 230, 84, 72), th["card"], SAGE, th["shadow"], 20)
+            draw_text(s, str(math.ceil(self.ready / 0.5)), BIG, th["ink"], (CX, 266))
+        if self.state in ("PAUSED", "OVER"):
+            over = self.state == "OVER"
+            accent = CORAL if over else SKY
+            draw_card(s, (120, 225, 480, 195), th["card"], accent, th["shadow"], 22)
+            draw_text(s, "Permainan Selesai" if over else "Permainan Dijeda", BIG, accent, (CX, 270))
+            if over and self.reason:
+                draw_text(s, self.reason, SMALL, th["sub_ink"], (CX, 298))
+            draw_text(s, "   •   ".join(f"{k}: {v}" for k, v in self.stats.items()), MID, th["ink"], (CX, 326))
+            draw_text(s, "[R] Main Lagi   •   [M] Menu Utama" if over else "[P] Lanjut   •   [M] Menu Utama",
+                      MID, SAGE_DARK, (CX, 380))
+
+    # 8.7 Loop utama
+    def run(self):
+        clock, running = pygame.time.Clock(), True
+        while running:
+            for e in pygame.event.get():
+                if e.type == pygame.QUIT:
+                    running = False
+                elif e.type == pygame.KEYDOWN:
+                    self.key(e.key)
+                elif e.type == pygame.MOUSEBUTTONDOWN and e.button == 1:
+                    self.click(e.pos)
+                elif e.type == pygame.WINDOWFOCUSLOST and self.state == "PLAYING":
+                    self.state = "PAUSED"
+            self.update(clock.tick(FPS) / 1000)
+            self.draw()
+            pygame.display.flip()
+        pygame.quit()
+
+
+# ===== 9. MENJALANKAN PROGRAM =====
+if __name__ == "__main__":
+    Game().run()
