@@ -1,4 +1,4 @@
-# 🐍 sss-nack — Edisi Cozy Minimalist (`GAME_UAS_PBO`)
+# 🐍 sss-nack - (`GAME_UAS_PBO`)
 
 **sss-nack** adalah permainan *Snake* 2D berbasis Python dan `pygame` dengan tema visual *Cozy Minimalist*. Proyek ini dikembangkan sebagai tugas **Ujian Akhir Semester (UAS)** mata kuliah **Pemrograman Berorientasi Objek**, Program Studi D4 Manajemen Informatika, Fakultas Vokasi, **Universitas Negeri Surabaya (UNESA)** tahun 2026
 
